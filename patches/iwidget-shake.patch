@@ -1,0 +1,115 @@
+--- a/iWidget/App/ContentView.swift
++++ b/iWidget/App/ContentView.swift
+@@ -6,9 +6,15 @@
+ //
+ 
+ import SwiftUI
++import UIKit
++import CoreMotion
++import Combine
+ 
+ struct ContentView: View {
+     @State var showWidget = false
++    @State private var showDeviceTools = false
++    @StateObject private var shakeDetector = WidgetShakeDetector()
++    @Environment(\.scenePhase) private var scenePhase
+     @GestureState private var dragOffset: CGFloat = 0
+     @State private var position = CGSize.zero
+     var body: some View {
+@@ -55,6 +61,10 @@
+                 Spacer()
+                 
+                 VStack{
++                    Button(action: { showDeviceTools = true }) {
++                        Label("设备信息（也可摇一摇打开）", systemImage: "iphone")
++                    }
++                    .padding(.vertical, 8)
+                     Text("一款简单开源的小部件工具箱")
+                         .font(.footnote)
+                         .onTapGesture {
+@@ -87,6 +97,20 @@
+                     self.position.height = $0.translation.height
+                 }
+         )
++        .sheet(isPresented: $showDeviceTools) {
++            WidgetDeviceInfoView()
++        }
++        .onAppear {
++            if scenePhase == .active { shakeDetector.start() }
++        }
++        .onDisappear { shakeDetector.stop() }
++        .onChange(of: scenePhase) { phase in
++            if phase == .active { shakeDetector.start() }
++            else { shakeDetector.stop() }
++        }
++        .onReceive(shakeDetector.events) { _ in
++            if scenePhase == .active { showDeviceTools = true }
++        }
+         .onOpenURL(perform: { (url) in
+             UIApplication.shared.open(url)
+         })
+@@ -129,3 +153,64 @@
+         ContentView()
+     }
+ }
++
++
++// Local-only foreground shortcut to the same publicly visible device information screen.
++private final class WidgetShakeDetector: ObservableObject {
++    let events = PassthroughSubject<Void, Never>()
++    private let motion = CMMotionManager()
++    private var lastShake: TimeInterval = 0
++
++    func start() {
++        guard motion.isAccelerometerAvailable, !motion.isAccelerometerActive else { return }
++        motion.accelerometerUpdateInterval = 0.05
++        motion.startAccelerometerUpdates(to: .main) { [weak self] sample, _ in
++            guard let self = self, let a = sample?.acceleration else { return }
++            let magnitude = a.x * a.x + a.y * a.y + a.z * a.z
++            let now = ProcessInfo.processInfo.systemUptime
++            if magnitude >= 5.29 && now - self.lastShake >= 1.5 {
++                self.lastShake = now
++                self.events.send(())
++            }
++        }
++    }
++
++    func stop() { motion.stopAccelerometerUpdates() }
++    deinit { motion.stopAccelerometerUpdates() }
++}
++
++private struct WidgetDeviceInfoView: View {
++    @Environment(\.presentationMode) private var presentationMode
++
++    var body: some View {
++        NavigationView {
++            Form {
++                Section(header: Text("设备信息（只读）")) {
++                    info("设备类型", UIDevice.current.model)
++                    info("系统名称", UIDevice.current.systemName)
++                    info("系统版本", UIDevice.current.systemVersion)
++                    info("系统详细版本", ProcessInfo.processInfo.operatingSystemVersionString)
++                    info("应用版本", Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—")
++                }
++                Section(header: Text("说明")) {
++                    Text("本页仅显示系统公开的设备信息，不修改系统文件或系统权限。")
++                    Text("可以通过首页按钮或摇一摇打开此页面。")
++                }
++            }
++            .navigationTitle("设备信息")
++            .toolbar {
++                ToolbarItem(placement: .confirmationAction) {
++                    Button("关闭") { presentationMode.wrappedValue.dismiss() }
++                }
++            }
++        }
++    }
++
++    private func info(_ title: String, _ value: String) -> some View {
++        VStack(alignment: .leading, spacing: 4) {
++            Text(title).font(.caption).foregroundColor(.secondary)
++            Text(value).font(.body)
++        }
++        .padding(.vertical, 2)
++    }
++}

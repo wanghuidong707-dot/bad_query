@@ -1,0 +1,72 @@
+name: Build iWidget Shake unsigned IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - iwidget-shake
+    paths:
+      - ".github/workflows/build-ipa.yml"
+      - "patches/**"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - name: Checkout build recipe
+        uses: actions/checkout@v4
+        with:
+          ref: iwidget-shake
+
+      - name: Download pinned upstream iWidget source
+        run: |
+          git clone https://github.com/Littleor/iWidget.git "$RUNNER_TEMP/iWidget"
+          git -C "$RUNNER_TEMP/iWidget" checkout 2f7c03ab1df16f2bd5e37425af42d71909056341
+
+      - name: Apply documented shake UI patch
+        run: |
+          git -C "$RUNNER_TEMP/iWidget" apply "$GITHUB_WORKSPACE/patches/iwidget-shake.patch"
+
+      - name: Build for iOS device (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project "$RUNNER_TEMP/iWidget/iWidget.xcodeproj" \
+            -scheme iWidget \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Package unsigned IPA
+        run: |
+          APP_PATH="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/iWidget.app"
+          test -d "$APP_PATH"
+          mkdir -p "$RUNNER_TEMP/package/Payload"
+          ditto "$APP_PATH" "$RUNNER_TEMP/package/Payload/iWidget.app"
+          (cd "$RUNNER_TEMP/package" && /usr/bin/zip -qry "$RUNNER_TEMP/iWidget-shake-unsigned.ipa" Payload)
+          test -s "$RUNNER_TEMP/iWidget-shake-unsigned.ipa"
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: iWidget-shake-unsigned-ipa
+          path: ${{ runner.temp }}/iWidget-shake-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iWidget-shake-build-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+          retention-days: 7

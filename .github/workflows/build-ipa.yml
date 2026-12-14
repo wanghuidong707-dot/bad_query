@@ -30,6 +30,30 @@ jobs:
         run: |
           git -C "$RUNNER_TEMP/iWidget" apply "$GITHUB_WORKSPACE/patches/iwidget-shake.patch"
 
+      - name: Replace app icon with App Store artwork
+        run: |
+          set -euo pipefail
+          LOOKUP_JSON="$RUNNER_TEMP/itunes-app.json"
+          curl -fLsS 'https://itunes.apple.com/lookup?id=6760329799&country=cn' -o "$LOOKUP_JSON"
+          ICON_URL="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); r=d.get("results", []); assert r, "App Store lookup returned no app"; print(r[0]["artworkUrl512"])' "$LOOKUP_JSON")"
+          curl -fLsS "$ICON_URL" -o "$RUNNER_TEMP/appstore-icon"
+          sips -s format png "$RUNNER_TEMP/appstore-icon" --out "$RUNNER_TEMP/appstore-icon.png" >/dev/null
+          python3 - "$RUNNER_TEMP/iWidget/iWidget/Assets.xcassets/AppIcon.appiconset" "$RUNNER_TEMP/appstore-icon.png" <<'PY'
+          import json, pathlib, subprocess, sys
+          iconset = pathlib.Path(sys.argv[1])
+          source = pathlib.Path(sys.argv[2])
+          config = json.loads((iconset / "Contents.json").read_text())
+          for item in config["images"]:
+              filename = item.get("filename")
+              if not filename:
+                  continue
+              pixels = round(float(item["size"].split("x")[0]) * float(item["scale"].removesuffix("x")))
+              subprocess.run(
+                  ["sips", "-z", str(pixels), str(pixels), str(source), "--out", str(iconset / filename)],
+                  check=True, stdout=subprocess.DEVNULL
+              )
+          PY
+
       - name: Build for iOS device (unsigned)
         run: |
           set -o pipefail
